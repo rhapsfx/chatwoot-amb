@@ -12,6 +12,9 @@ Business) or the fork's UI customisations.
 > rewrote the dashboard i18n loader, and dropped several gems the fork still
 > assumed. Treat Phase 2 and the Rails 8 boot as their own milestones: nothing
 > in the conflict zone can be judged until the app boots on Rails 8.
+> The fork's `docs/reference/rails-upgrades/assessment.md` is the source for the
+> Rails 8.0 risk list; this sync is its **Rails 8.0.5.2 checkpoint**, not the
+> future Rails 8.1 target.
 
 Generated inputs live next to this file:
 
@@ -122,6 +125,15 @@ Working tree on `sync/v4.19.1` is **dirty with deliberate local changes**:
 Commit or stash them so the merge starts clean, and keep them out of the sync
 commits. Then `git switch -c sync/v4.20.3` from the clean `sync/v4.19.1`.
 
+The AMB test scripts under `script/` are gitignored by `.gitignore:149`
+(`script/*`; only deploy scripts, the docs-link files and the tracked
+`check_amb_sync.sh` are excepted). `test_amb_bot.rb`,
+`test_construct_payload_maps.rb`, `test_image_fetch_service.rb`,
+`check_last_timepicker_payload.rb` and `check_time_picker_image.rb` therefore
+exist only in this working copy: they survive `git switch` but not
+`git clean -xfd` or a fresh clone. Back them up, or
+`git add -f script/test_amb_bot.rb` if the verification gate must be reproducible.
+
 Runtime pins:
 
 - Ruby: fork 3.4.12, upstream 3.4.13. Bump to **3.4.13** with the Rails 8
@@ -162,6 +174,10 @@ Check out the 2,361 files in `upstream_only_files.txt` from `v4.20.3`, then appl
 - Upstream's `app/controllers/apple_app_controller.rb` is the iOS app-site
   association endpoint (`.well-known/apple-app-site-association`), not AMB.
   Keep it; it does not collide with the fork's `apple_messages_*` controllers.
+- `script/rails_upgrade/preflight.rb` is replaced by upstream's 4.20.3 version,
+  which adds `check_rails_8_compatibility` (administrate 1.0, groupdate,
+  rails-i18n, the `app` route shape, `to_time_preserves_timezone`). It is part
+  of the verification gate.
 - New upstream directories arrive wholesale (`data_exports`, `data_imports/csv`,
   `captain/mcp*`, `instagram/unified*`, `shopify/*`, `conversations/message_summary*`,
   `models/concerns/conversation_message_activity.rb`).
@@ -194,6 +210,11 @@ Take upstream's manifests, then re-apply the fork delta
   Both production images must keep `imagemagick` (AMB PNG/rich-link encoding) and
   `libvips42` (`ruby-vips`). Bundler `2.5.16` still matches `Gemfile.lock` after
   the Rails 8 bump — keep that pin.
+- **Rails 8 boot floor (before the first boot):** apply the keyword-enum
+  conversion to the 12 conflict models listed in Phase 5 and take upstream's
+  `scope path: 'app'` route shape. Rails 8 removes the keyword `enum` form, so
+  the app cannot boot before this; the edits are mechanical and Phase 5 still
+  re-applies the rest of upstream's hunks.
 - Boot gate #1: `bundle exec rails runner 'puts Rails.version'`,
   `bin/rails zeitwerk:check`, `pnpm exec vite build`. Fix load errors before
   continuing.
@@ -288,8 +309,22 @@ stale fork drift this way.
 
 **Rails 8 checklist** while resolving this phase:
 
-- Convert every fork `enum x: {...}` to `enum :x, {...}` (message, attachment,
-  AMB channel models, campaign/category if the fork touched them).
+- Keyword enums: all 32 files are upstream-changed, so Phase 0+1 fixes the 20
+  upstream-only ones. The 12 conflict models — `message.rb`, `attachment.rb`,
+  `conversation.rb`, `inbox.rb`, `campaign.rb`, `agent_bot.rb`,
+  `agent_bot_inbox.rb`, `campaign_recipient.rb`, and
+  `captain/{assistant_response,document,faq_observation,faq_suggestion}.rb` — are
+  converted in Phase 2's boot floor; keep them in `enum :x, {...}` form while
+  re-applying upstream's hunks. `check_amb_sync.sh` fails on any remaining
+  keyword enum once the lockfile is on Rails 8.
+- `config/initializers/monkey_patches/schema_dumper.rb` is unchanged upstream but
+  is the known fragile point in `docs/reference/rails-upgrades/assessment.md`:
+  run `bin/rails db:schema:dump` and confirm extensions, triggers, indexes and the
+  fork tables survive.
+- Rails 8.0 removes the singular `resource :app` form used by mailers. The merged
+  `config/routes.rb` must use upstream's `scope path: 'app', as: 'app'` (the
+  upstream preflight asserts `app_account_path(1) == '/app/accounts/1'`) and keep
+  `config.active_support.to_time_preserves_timezone = :zone`.
 - Decide the `00_suppress_secrets_deprecation.rb` shim: upstream deleted
   `config/secrets.yml`, so remove the shim and boot with/without
   `SECRET_KEY_BASE`.
@@ -471,6 +506,14 @@ Documentation review (`docs/apple-messages/`, `docs/templates/`,
   `WhatsappAccessRequestDialog`, `CallBusinessHoursSettings`,
   `CallRecordingSettings`, `snoozeDateParser`, `CopilotThinkingBlock`,
   `ToggleCopilotAssistant`, `belongs_to_search`.
+- `bin/rails db:schema:dump` followed by `git diff --exit-code db/schema.rb`
+  (proves the monkey-patched schema dumper still emits extensions, triggers,
+  indexes and the fork tables).
+- Write `docs/reference/rails-upgrades/8-0.md` from the `7-2.md` template:
+  Ruby 3.4.13, Rails 8.0.5.2, administrate 1.0/Sprockets, the i18n loader,
+  ActiveStorage serialization, the 24 migrations, preflight/storage-smoke
+  commands, canary order and rollback. Mark the 8.0 checkpoint as shipped in
+  `assessment.md`; Rails 8.1 remains future work.
 - Update `script/check_amb_sync.sh` only if a new AMB invariant appears; it
   already includes the v4.20.3 layout checks.
 
@@ -479,13 +522,23 @@ Documentation review (`docs/apple-messages/`, `docs/templates/`,
 ```bash
 ./script/check_amb_sync.sh                     # AMB invariants
 bundle exec rails zeitwerk:check
+bundle exec rails db:abort_if_pending_migrations
+EXPECTED_RAILS_VERSION=8.0.5.2 EXPECTED_CONFIG_DEFAULTS=7.0 \
+  EXPECTED_SIDEKIQ_VERSION=7.3.10 EXPECTED_AZURE_SERVICE=AzureBlob \
+  bundle exec rails runner script/rails_upgrade/preflight.rb   # after db:migrate
+RAILS_UPGRADE_ALLOW_STORAGE_WRITE=true RAILS_UPGRADE_STORAGE_SERVICE=local \
+  bundle exec rails runner script/rails_upgrade/active_storage_smoke.rb
 pnpm exec vite build && pnpm test
 bundle exec rspec spec/services/apple_messages_for_business \
   spec/jobs/apple_messages_for_business \
+  spec/jobs/webhooks/apple_messages_for_business_events_job_spec.rb \
+  spec/models/apple_invitation_opt_out_spec.rb \
   spec/models/channel spec/controllers/api/v1/accounts/conversations
-bundle exec rails runner script/test_amb_bot.rb -- INBOX_ID CONVERSATION_ID --dry-run   # all bot payloads
+bundle exec rails runner script/test_amb_bot.rb -- INBOX_ID CONVERSATION_ID --dry-run   # summary only; exits 0
 bundle exec rails runner 'puts [MessageTemplate, TemplateContentBlock, TemplateChannelMapping, TemplateUsageLog, SharedAppleImage, AppleListPickerImage].map(&:name).join(", ")'   # Zeitwerk + template models
 bundle exec rake templates:validate            # template data integrity
+bash docs/apple-messages/scripts/test/test_apple_integration.sh   # static wiring check; exits 0
+node docs/apple-messages/scripts/test/test_url_splitting.js       # regex demo; exits 0
 ```
 
 Manual (dev server `./script/dev-server.sh start`):
@@ -582,10 +635,75 @@ downgrade without the old image will not boot.
   boot failure (for example a leftover keyword `enum`) shows up as "Rails
   process terminated unexpectedly" followed by the `log/rails.log` tail.
 
+## Testing scripts and upgrade gates
+
+Upstream-owned scripts (tracked; `preflight.rb` is updated by Phase 0+1):
+
+- `script/rails_upgrade/preflight.rb` — 4.20.3 adds
+  `check_rails_8_compatibility`: administrate `= 1.0.0`, groupdate `>= 6.8.0`,
+  rails-i18n `~> 8.0`, `app_account_path(1) == '/app/accounts/1'` and
+  `ActiveSupport.to_time_preserves_timezone == :zone`. It also checks pending
+  migrations, required columns, decryptability of every encrypted attribute,
+  ActiveStorage service names and an optional blob. Run it with the env block in
+  the verification gate on a dev DB, on the production replica before the
+  maintenance window, and again after deploy. Use
+  `PREFLIGHT_MAX_ENCRYPTED_ROWS=1000` for a bounded rehearsal and omit it for the
+  final run.
+- `script/rails_upgrade/active_storage_smoke.rb` — uploads, reads and purges one
+  uniquely named blob. Run it for `local` (NAS) and for `microsoft`/S3/GCS if
+  those services are enabled. It refuses to write without
+  `RAILS_UPGRADE_ALLOW_STORAGE_WRITE=true`.
+- `script/check-docs-links.sh` — docs link guard (baseline: 111 known-broken);
+  run it after adding `docs/reference/rails-upgrades/8-0.md`.
+
+Fork-local AMB scripts (gitignored; see Pre-flight):
+
+| Script | What it proves | Gate |
+|---|---|---|
+| `script/test_amb_bot.rb` | fires all 30+ Acoustic House triggers; `--dry-run` stubs the Apple MSP | yes, `--dry-run` |
+| `script/test_construct_payload_maps.rb` | maps.apple rich-link payload construction | manual, live MSP |
+| `script/test_image_fetch_service.rb` | `SharedAppleImage`/`ImageFetchService` plus ActiveStorage download and base64 | yes, dev |
+| `script/check_last_timepicker_payload.rb` | stored `apple_msp_payload.interactiveData.images` | manual |
+| `script/check_time_picker_image.rb` | `time_picker_lesson` exists in inbox-scoped and shared images | manual |
+
+These scripts print results but do not exit non-zero — `test_amb_bot.rb` ends
+with a summary, and `test_image_fetch_service.rb`/the `check_*` scripts have no
+exit code. Add `exit 1 if failed.any?` (and equivalents) before treating them as
+CI gates; until then read the summary in the gate output.
+
+Tracked docs scripts:
+
+- `docs/apple-messages/scripts/test/test_apple_integration.sh` — static grep
+  check of inbox/controller/job/route/frontend wiring; it passes 8/8 today and
+  is an early warning when the conflict files change. Extend it with template
+  endpoints after the merge.
+- `docs/apple-messages/scripts/test/test_url_splitting.js` — pure Node test of
+  the URL-splitting regex; passes today, but duplicates the app logic instead of
+  importing it.
+- Both of these also exit 0 regardless of the result (the integration script
+  prints a percentage, the URL script prints a demo). Harden them with `exit 1` /
+  `process.exit(1)` before wiring them into CI.
+- `docs/apple-messages/scripts/utilities/*.rb` are stale: they call
+  `require_relative 'config/environment'`, which resolves inside the docs folder
+  and fails. Do not add them to the gate.
+
+Spec coverage:
+
+- Backend AMB: 8 specs — 5 under `spec/services/apple_messages_for_business`,
+  2 under `spec/jobs/` (send/auth and the webhook-events job) and
+  `spec/models/apple_invitation_opt_out_spec.rb`; included in the gate.
+  `spec/controllers/apple_app_spec.rb` is the unrelated iOS app-site endpoint.
+- No specs exist for the unified template stack or the bot-template API; rely on
+  `rake templates:validate`, the bot dry-run and the Phase 6g manual matrix.
+- Frontend: `pnpm test` covers shared components; there is no Apple
+  template-builder spec, so the builder matrix is the gate.
+
 ## Open questions
 
 - Ruby **3.4.13** (match upstream/Rails 8) vs staying on 3.4.12? Recommendation:
   bump to 3.4.13.
+- Track `script/test_amb_bot.rb` (and the other AMB checks) with `git add -f`, or
+  keep them local-only as today?
 - `config.load_defaults`: upstream stays on 7.0 despite Rails 8. Follow upstream
   for this sync and revisit new-framework defaults separately.
 - Keep the unused `posthog-js` / `vue-virtual-scroller` frontend entries or drop

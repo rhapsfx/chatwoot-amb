@@ -89,9 +89,13 @@ must "inbox JSON exposes AMB fields"                 'apple_messages_for_busines
 # Rails 8 (v4.20.3) removed the keyword form of enum. Guard the models the fork
 # edits by hand, because a keyword enum there fails at boot, not at merge time.
 if grep -qE "^    rails \(8\." Gemfile.lock 2>/dev/null; then
-  for model in app/models/message.rb app/models/attachment.rb; do
-    mustnot "no keyword enum in $(basename "$model")" '^  enum [a-z_]+:' "$model"
-  done
+  must "upstream Rails 8 preflight is present" 'check_rails_8_compatibility' script/rails_upgrade/preflight.rb
+  offenders="$(git grep -lE '^[[:space:]]*enum [[:alnum:]_]+:' -- app enterprise lib 2>/dev/null || true)"
+  if [ -n "$offenders" ]; then
+    fail "keyword enum remains (Rails 8): $(echo "$offenders" | tr '\n' ' ')"
+  else
+    pass "no keyword enum syntax (Rails 8)"
+  fi
 fi
 
 echo "Hygiene"
