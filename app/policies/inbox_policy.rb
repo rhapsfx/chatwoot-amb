@@ -97,6 +97,10 @@ class InboxPolicy < ApplicationPolicy
   def set_call_recording?
     @account_user.administrator?
   end
+
+  def set_whatsapp_callback_permission?
+    @account_user.administrator?
+  end
 end
 
 InboxPolicy.prepend_mod_with('InboxPolicy')

@@ -43,8 +43,13 @@ class Captain::AssistantResponse < ApplicationRecord
   scope :by_account, ->(account_id) { where(account_id: account_id) }
   scope :by_assistant, ->(assistant_id) { where(assistant_id: assistant_id) }
   scope :with_document, ->(document_id) { where(document_id: document_id) }
+  # The approved FAQs a reply suggestion can search: the inbox assistant's, or the whole account's without one.
+  scope :for_reply_search, lambda { |account:, assistant: nil|
+    relation = approved.where(account_id: account.id)
+    assistant.present? ? relation.where(assistant_id: assistant.id) : relation
+  }
 
-  enum status: { approved: 1 }
+  enum :status, { approved: 1 }
 
   def self.search(query, account_id: nil)
     embedding = Captain::Llm::EmbeddingService.new(account_id: account_id).get_embedding(query)
