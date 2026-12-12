@@ -147,7 +147,7 @@
     "postcss": "^8.5.23",
     "postcss-preset-env": "^8.5.1",
     "prettier": "^3.3.3",
-    "prosemirror-model": "^1.22.3",
+    "prosemirror-model": "^1.25.13",
     "rollup-plugin-visualizer": "7.0.1",
     "size-limit": "^8.2.4",
     "tailwindcss": "^3.4.19",
@@ -183,7 +183,8 @@
       "@babel/runtime@<7.26.10": "^7.26.10",
       "postcss-selector-parser@<6.1.5": ">=6.1.5",
       "yaml@>=2.0.0 <2.8.3": ">=2.8.3",
-      "min-document": ">=2.19.1"
+      "min-document": ">=2.19.1",
+      "prosemirror-model": "1.25.13"
     }
   },
   "lint-staged": {
