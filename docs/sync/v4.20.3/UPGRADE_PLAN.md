@@ -733,8 +733,9 @@ Spec coverage:
 
 ## Open questions
 
-- Ruby **3.4.13** (match upstream/Rails 8) vs staying on 3.4.12? Recommendation:
-  bump to 3.4.13.
+- Ruby **3.4.13** vs 3.4.12: resolved by staying on **3.4.12**. The 3.4.13
+  build fails on this machine (OpenSSL `--libdir` layout and a sandboxed
+  `dtrace` probe); every pin is consistently on 3.4.12.
 - Track `script/test_amb_bot.rb` (and the other AMB checks) with `git add -f`, or
   keep them local-only as today?
 - `config.load_defaults`: upstream stays on 7.0 despite Rails 8. Follow upstream
@@ -746,6 +747,54 @@ Spec coverage:
   fork's `text` column, but `down` and future embedding features assume it.
 - The classic-copilot removal is upstream-wide; confirm the fork does not use
   `Captain::Copilot::*` or the deleted copilot components outside AMB.
+
+## Execution log (branch `sync/v4.20.3`)
+
+Implemented in seven commits (`23db5cc5f0` … `02eeeaab29`), Rails **8.0.5.2**.
+
+Deviations from the plan:
+
+- Ruby stayed **3.4.12** (see Open questions). `.ruby-version`, Gemfile,
+  lockfile, Dockerfiles, CI, devcontainer and deployment units all agree.
+- Rails 8's ImageMagick policy required **mini_magick 5.4.1** and
+  **image_processing 1.14.0**; `config/initializers/mini_magick.rb` no longer
+  overrides the CLI (MiniMagick 5 auto-detects ImageMagick 7). The AMB PNG
+  encoder was exercised against this stack.
+- The `00_suppress_secrets_deprecation` shim was removed; Rails 8 boots with and
+  without `SECRET_KEY_BASE`.
+
+Verification actually run:
+
+- `script/rails_upgrade/preflight.rb` (Rails 8.0.5.2, defaults 7.0, Sidekiq
+  7.3.10, Administrate 1.0.0, groupdate 6.8.0, rails-i18n 8.0.2): all 19 checks
+  PASS, including `app_account_path(1) == '/app/accounts/1'` and
+  `to_time_preserves_timezone == :zone`.
+- `rails zeitwerk:check`, `rails routes`, `db:abort_if_pending_migrations`,
+  stable `db:schema:dump` (`ActiveRecord::Schema[8.0]`, version
+  `2026_11_25_100456`); all 24 migrations applied to the dev database.
+- `script/check_amb_sync.sh` (all AMB, template and layout invariants),
+  `test_apple_integration.sh` (8/8), `test_url_splitting.js`.
+- AMB specs: **47 examples, 0 failures**. Core model specs: 360 examples, 1
+  known pre-existing failure (`message_spec.rb:153` expects upstream's
+  `push_event_data` without the fork's `apple_msp_payload`).
+- `vite build --mode production` succeeds (39.8s); ESLint on the changed
+  frontend files has 0 errors and 1 upstream raw-text warning (`·`).
+- AMB bot smoke: **31/31 succeeded** in `--dry-run` against a dev AMB
+  conversation.
+- ActiveStorage local write/read/purge smoke PASS.
+- `rake templates:validate` still reports the dev database's legacy templates
+  as not migrated (20 Apple Messages templates, 2 canned responses). That is
+  pre-existing data state; run the unified-template migration separately.
+- `rubocop` reports 17 pre-existing AMB complexity/line-length offenses
+  (`messages_controller.rb`, `attachment.rb`); no new offense from this sync.
+
+Remaining operational work:
+
+- Deploy using `docs/reference/rails-upgrades/8-0.md`: DB dump, image snapshot,
+  one-off `db:migrate`, canary web/worker, AMB smoke, then the
+  `BackfillConversationLastMessageAtJob` per account.
+- The template-builder `payment` block still mismatches the model's
+  `payment_request` type (pre-existing; see Phase 6g).
 
 ## Appendix — how the inventories were generated
 
