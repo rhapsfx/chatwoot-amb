@@ -6,6 +6,17 @@ Currently you must send real keywords from a physical device to trigger each han
 This script lets you fire any trigger — keyword or interactive — from a `rails runner` command,
 sending real AMB messages to a target conversation without touching a device.
 
+## Runner status (read this first)
+
+- The runner is `script/test_amb_bot.rb`; it is gitignored (`.gitignore:149`), so
+  a fresh clone has this document but not the script. Keep a local copy or
+  `git add -f script/test_amb_bot.rb` if it should be shared.
+- It prints `Summary: N/N succeeded` and a `Failed:` block but exits 0; judge the
+  run from the output, not the exit status.
+- `--dry-run` stubs only `HTTParty.post` (Apple MSP sends). Triggers that fetch
+  Apple Maps / rich-link metadata (`HTTParty.get`/`head`) or call the Playwright
+  scraper still need network/services; run it on a networked dev box.
+
 ---
 
 ## File to create
@@ -17,7 +28,7 @@ sending real AMB messages to a target conversation without touching a device.
 ```bash
 rails runner script/test_amb_bot.rb -- INBOX_ID CONVERSATION_ID [options]
 
-# Run all 30+ triggers sequentially (default):
+# Run all 31 triggers sequentially (default):
 rails runner script/test_amb_bot.rb -- 5 42
 
 # Run one trigger:
@@ -48,7 +59,7 @@ rails runner script/test_amb_bot.rb -- 5 42 --trigger menu --dry-run
 
 ---
 
-## Trigger registry (all 30 triggers)
+## Trigger registry (all 31 triggers)
 
 ### Keyword triggers → `process_message` (service reads `message.content`)
 
@@ -233,20 +244,20 @@ Acoustic House Bot — Test Runner
 Inbox:         id=5  (Apple Covent Garden)
 Conversation:  id=42
 Mode:          all triggers  |  dry-run: false
-Triggers:      30
+Triggers:      31
 ================================================================================
 
-[01/30] menu — Main menu list picker
+[01/31] menu — Main menu list picker
         ✅ SUCCESS (1234ms)
 
-[02/30] list_picker — List Picker demo (keyword)
+[02/31] list_picker — List Picker demo (keyword)
         ✅ SUCCESS (987ms)
 ...
-[15/30] lp_guitar_0319 — Guitar selection (interactive)
+[15/31] lp_guitar_0319 — Guitar selection (interactive)
         ✅ SUCCESS (543ms)
 ...
 ================================================================================
-Summary: 28/30 succeeded | 2 failed
+Summary: 29/31 succeeded | 2 failed
 Failed: qr_learn_more (EXCEPTION: ...), form_large_content (API_ERROR: ...)
 ================================================================================
 ```

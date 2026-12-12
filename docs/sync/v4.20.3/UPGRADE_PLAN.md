@@ -600,6 +600,17 @@ Production is the Synology NAS (`docker-compose.nas.yml`, see
 - After deploy, run `Migration::BackfillConversationLastMessageAtJob` per account
   (nothing enqueues it automatically).
 
+### Post-deploy AMB smoke
+
+Once the canary web and worker are healthy, run the bot smoke against a
+dedicated canary conversation (see Testing scripts): `--dry-run` first, then one
+real trigger per feature family. A trigger that was green before the deploy and
+fails now is a rollback signal. This is the functional smoke the NAS README lists
+as missing; the runner writes messages, so never point it at a customer
+conversation. Pair it with the HTTP checks the preflight does not cover
+(`/health`, the Apple Pay domain-association file and a malformed webhook POST
+that must not return 5xx).
+
 ### Rollback
 
 Take a DB dump before running the 24 migrations; several are not reversible
@@ -660,7 +671,7 @@ Fork-local AMB scripts (gitignored; see Pre-flight):
 
 | Script | What it proves | Gate |
 |---|---|---|
-| `script/test_amb_bot.rb` | fires all 30+ Acoustic House triggers; `--dry-run` stubs the Apple MSP | yes, `--dry-run` |
+| `script/test_amb_bot.rb` | fires all 31 Acoustic House triggers (see `docs/apple-messages/AMB_BOT_SMOKE_TEST.md`) | yes, `--dry-run` |
 | `script/test_construct_payload_maps.rb` | maps.apple rich-link payload construction | manual, live MSP |
 | `script/test_image_fetch_service.rb` | `SharedAppleImage`/`ImageFetchService` plus ActiveStorage download and base64 | yes, dev |
 | `script/check_last_timepicker_payload.rb` | stored `apple_msp_payload.interactiveData.images` | manual |
@@ -670,6 +681,28 @@ These scripts print results but do not exit non-zero — `test_amb_bot.rb` ends
 with a summary, and `test_image_fetch_service.rb`/the `check_*` scripts have no
 exit code. Add `exit 1 if failed.any?` (and equivalents) before treating them as
 CI gates; until then read the summary in the gate output.
+
+### AMB bot smoke test (`AMB_BOT_SMOKE_TEST.md`)
+
+`docs/apple-messages/AMB_BOT_SMOKE_TEST.md` is the design doc for the runner: 31
+triggers (14 keyword, 16 interactive, 1 form response) covering every Acoustic
+House feature — list/time picker, quick reply, form, Apple Pay, wallet,
+authentication, iMessage app, App Clip, rich link, AR/USDZ and invitations.
+
+- It writes real `Message` rows and resets conversation `custom_attributes` (bot
+  state), so point it at a dedicated test conversation. `--dry-run` stubs the
+  Apple MSP POSTs; the real run sends to a device.
+- Pass criterion: `Summary: 31/31 succeeded` with no `Failed:` block; the runner
+  exits 0 either way, so read the output.
+- Rails 8 touchpoints: the AMB content types (including `apple_form_response`)
+  must survive the enum conversion; message activity now runs through
+  `before_commit`/`record_message_activity!`; outgoing sends still go through
+  `MessageBuilder`/`SendMessageService`.
+- `--dry-run` stubs only `HTTParty.post`; triggers that fetch Maps/rich-link
+  metadata or use the Playwright scraper still need network.
+- Run after Phase 5, and post-deploy on the canary: `--dry-run` first, then one
+  real trigger per feature family (`list_picker`, `time_0319`, `applepay_1018`,
+  `wallet`, `authentication`).
 
 Tracked docs scripts:
 
