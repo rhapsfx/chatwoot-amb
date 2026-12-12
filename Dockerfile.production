@@ -46,7 +46,8 @@ RUN set -eux; \
     npm --version
 
 # Set production environment
-ENV RAILS_ENV=production \
+ENV VIPS_BLOCK_UNTRUSTED=1 \
+    RAILS_ENV=production \
     NODE_ENV=production \
     RACK_ENV=production \
     RAILS_SERVE_STATIC_FILES=true \
