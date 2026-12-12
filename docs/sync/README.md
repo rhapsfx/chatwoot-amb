@@ -11,12 +11,13 @@ raw merge inventories so the next one can compare.
 | [`v4.13.0/`](v4.13.0/) | Merge inventories: `upstream_only_files.txt`, `conflict_files.txt`, `amb_only_files.txt` |
 | [`v4.17.0/`](v4.17.0/) | Same, plus `phase0_*` checkout/rename/deletion lists and full diff name-status |
 | [`v4.19.1/`](v4.19.1/) | Most complete set: `UPGRADE_PLAN.md`, `PR_DESCRIPTION.md`, conflict and migration lists |
+| [`v4.20.3/`](v4.20.3/) | Next sync (Rails 8): `UPGRADE_PLAN.md`, conflict/AMB-hot inventories, deletions and migrations |
 
 ## Post-sync guard
 
 `script/check_amb_sync.sh` verifies the AMB invariants documented in
-`phase-7-summary.md` and `v4.19.1/UPGRADE_PLAN.md` still hold. Run it after every
-upstream merge:
+`phase-7-summary.md`, `v4.19.1/UPGRADE_PLAN.md` and `v4.20.3/UPGRADE_PLAN.md`
+still hold. Run it after every upstream merge:
 
 ```bash
 script/check_amb_sync.sh

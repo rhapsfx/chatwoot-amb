@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Post-merge guard for upstream syncs: verifies the AMB invariants documented in
-# docs/sync/phase-7-summary.md and docs/sync/v4.19.1/UPGRADE_PLAN.md still hold.
+# docs/sync/phase-7-summary.md, docs/sync/v4.19.1/UPGRADE_PLAN.md and
+# docs/sync/v4.20.3/UPGRADE_PLAN.md still hold.
 # Usage: script/check_amb_sync.sh   (exit 1 if any check fails)
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
@@ -13,6 +14,7 @@ pass() { printf '  ok    %s\n' "$1"; }
 fail() { printf '  FAIL  %s\n' "$1"; FAIL=1; }
 must()    { if has "$2" "$3"; then pass "$1"; else fail "$1  [$2 missing in $3]"; fi; }
 mustnot() { if has "$2" "$3"; then fail "$1  [$2 found in $3]"; else pass "$1"; fi; }
+must_file()   { if [ -f "$2" ]; then pass "$1"; else fail "$1  [$2 missing]"; fi; }
 
 echo "ReplyBox.vue"
 mustnot "no ResizableTextArea"                       'ResizableTextArea' $REPLY_BOX
@@ -41,22 +43,50 @@ must "inbox.js knows AMB"                            'AppleMessagesForBusiness' 
 must "Message.vue routes Apple bubbles"              'Apple' $J/components-next/message/Message.vue
 must "editor.js exports WIDGET_BUILDER_EDITOR_MENU_OPTIONS" 'export const WIDGET_BUILDER_EDITOR_MENU_OPTIONS' $J/constants/editor.js
 
+echo "i18n / upstream 4.20.x layout"
+must_file "appleMessages.json ships in the en locale" $J/i18n/locale/en/appleMessages.json
+# v4.20.3 deleted every locale index.js in favour of one import.meta.glob loader.
+# Before the merge the old file exists; after it is gone the loader must cover en.
+if [ -e "$J/i18n/locale/en/index.js" ]; then
+  pass "en/index.js still present (pre-4.20.3 tree)"
+else
+  must "i18n loader globs locale JSON"       'import\.meta\.glob' $J/i18n/index.js
+  must "i18n loader includes the en glob"    '\./locale/en/\*\.json' $J/i18n/index.js
+fi
+
 echo "Backend"
 S=app/services/apple_messages_for_business/message_processor_service.rb
 must "send_regular_message skips immediate SendReplyJob" 'skip_send_reply_job\] = true' $S
 must "message_builder honours skip_send_reply_job"   'skip_send_reply_job' app/builders/messages/message_builder.rb
+must "message send_reply honours @skip_send_reply_job" '@skip_send_reply_job' app/models/message.rb
+must "AMB content types kept in message.rb"          'apple_invitation' app/models/message.rb
 must "Channel::AppleMessagesForBusiness model present" 'class' app/models/channel/apple_messages_for_business.rb
 must "AMB routes present"                            'apple_messages' config/routes.rb
 must "inboxes_controller includes an existing health concern" 'Concerns::(Whatsapp|Inbox)HealthManagement' app/controllers/api/v1/accounts/inboxes_controller.rb
+must "inbox JSON exposes AMB fields"                 'apple_messages_for_business' app/views/api/v1/models/_inbox.json.jbuilder
+
+# Rails 8 (v4.20.3) removed the keyword form of enum. Guard the models the fork
+# edits by hand, because a keyword enum there fails at boot, not at merge time.
+if grep -qE "^    rails \(8\." Gemfile.lock 2>/dev/null; then
+  for model in app/models/message.rb app/models/attachment.rb; do
+    mustnot "no keyword enum in $(basename "$model")" '^  enum [a-z_]+:' "$model"
+  done
+fi
 
 echo "Hygiene"
 if git grep -nE '^(<<<<<<<|>>>>>>>) ' -- app lib config enterprise db spec ':!*.md' >/dev/null; then fail "conflict markers present"; else pass "no conflict markers"; fi
-# imports of files that upstream deleted (v4.19.1): dangling imports break `vite build`
-for dead in keyboardEventListenerMixins useLabelSuggestions LabelSuggestion SocialIcons; do
+# imports of files that upstream deleted (v4.19.1, v4.20.3): dangling imports break `vite build`
+for dead in keyboardEventListenerMixins useLabelSuggestions LabelSuggestion SocialIcons \
+            snoozeDateParser WhatsappAccessRequestDialog CallBusinessHoursSettings \
+            CallRecordingSettings CopilotThinkingBlock ToggleCopilotAssistant; do
   if [ ! -e "$(git ls-files "*${dead}*" | head -1)" ] || [ -z "$(git ls-files "*${dead}*")" ]; then
     if git grep -nE "import .*${dead}" -- app/javascript >/dev/null; then fail "dangling import of ${dead}"; else pass "no dangling import of ${dead}"; fi
   fi
 done
+# administrate 1.0 (v4.20.3) dropped the belongs_to_search field
+if ! has 'administrate-field-belongs_to_search' Gemfile; then
+  if git grep -nE '\bBelongsToSearch\b' -- app enterprise >/dev/null; then fail "dangling BelongsToSearch field"; else pass "no dangling BelongsToSearch field"; fi
+fi
 
 echo
 if [ $FAIL -eq 0 ]; then echo "AMB sync guard: all checks passed"; else echo "AMB sync guard: FAILURES above"; exit 1; fi
