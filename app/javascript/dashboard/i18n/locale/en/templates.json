@@ -593,7 +593,7 @@
             "FIELD_FULL_NAME": "Full Name",
             "PLACEHOLDER_FULL_NAME": "Enter your full name",
             "FIELD_EMAIL": "Email Address",
-            "PLACEHOLDER_EMAIL": "your.email@example.com",
+            "PLACEHOLDER_EMAIL": "your.email{'@'}example.com",
             "FIELD_PHONE": "Phone Number",
             "PLACEHOLDER_PHONE": "+1 (555) 123-4567"
           },

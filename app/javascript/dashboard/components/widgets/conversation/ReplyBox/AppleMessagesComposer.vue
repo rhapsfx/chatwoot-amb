@@ -1021,7 +1021,7 @@ const handleEnhancedTimePickerPreview = enhancedData => {
 
 const sendAppleMessage = () => {
   let content_type;
-  let content_attributes;
+  let content_attributes = {};
   let content;
 
   switch (activeTab.value) {
@@ -1306,10 +1306,10 @@ const sendAppleMessage = () => {
 
   console.log('[DEBUG AppleMessagesComposer] About to emit - full payload:', {
     content_type,
-    sections: content_attributes.sections ? JSON.parse(JSON.stringify(content_attributes.sections)) : 'N/A',
+    sections: content_attributes?.sections ? JSON.parse(JSON.stringify(content_attributes.sections)) : 'N/A',
     content_attributes_full: JSON.parse(JSON.stringify(content_attributes)),
   });
-  if (content_attributes.sections) {
+  if (content_attributes?.sections) {
     console.log(
       '[DEBUG AppleMessagesComposer] CRITICAL - multiple_selection values:',
       content_attributes.sections
