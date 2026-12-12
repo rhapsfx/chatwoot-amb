@@ -43,6 +43,27 @@ must "inbox.js knows AMB"                            'AppleMessagesForBusiness' 
 must "Message.vue routes Apple bubbles"              'Apple' $J/components-next/message/Message.vue
 must "editor.js exports WIDGET_BUILDER_EDITOR_MENU_OPTIONS" 'export const WIDGET_BUILDER_EDITOR_MENU_OPTIONS' $J/constants/editor.js
 
+echo "Templates / custom views"
+T=$J/routes/dashboard/settings/apple-message-templates
+must "template CRUD routes present"                  'resources :templates' config/routes.rb
+must "template render/copy routes present"           'from_apple_message' config/routes.rb
+must "bot template routes present"                   'bot_templates' config/routes.rb
+must "shared apple image routes present"             'shared_apple_images' config/routes.rb
+must "template image validation route present"       'validate_images' config/routes.rb
+must "MessageTemplate model present"                 'class MessageTemplate' app/models/message_template.rb
+must "templates controller present"                  'class Api::V1::Accounts::TemplatesController' app/controllers/api/v1/accounts/templates_controller.rb
+must "bot templates use the access-token auth"       'authenticate_access_token!' app/controllers/api/v1/accounts/bot_templates_controller.rb
+must "messageTemplates store registered"             'messageTemplates' $J/store/index.js
+must "template builder wired in routes"              'apple_message_template_new' $T/apple-message-templates.routes.js
+must "template builder renders content blocks"       'ContentBlockList' $T/TemplateBuilder.vue
+must "composer wired into the Apple button"          'AppleMessagesComposer' $J/components/widgets/AppleMessagesButton.vue
+must "campaign uses the invitation template picker"  'InvitationTemplatePicker' $J/components-next/Campaigns/Pages/CampaignPage/AppleMessagesCampaign/AppleMessagesCampaignForm.vue
+must "template builder i18n keys present"            'LIST_PICKER_BLOCK' $J/i18n/locale/en/templates.json
+for t in message_templates template_content_blocks template_channel_mappings template_usage_logs apple_list_picker_images shared_apple_images; do
+  must "schema keeps $t" "create_table \"$t\"" db/schema.rb
+done
+mustnot "dead settings/templates/template.routes not wired" 'templates/template\.routes' $J/routes/dashboard/settings/settings.routes.js
+
 echo "i18n / upstream 4.20.x layout"
 must_file "appleMessages.json ships in the en locale" $J/i18n/locale/en/appleMessages.json
 # v4.20.3 deleted every locale index.js in favour of one import.meta.glob loader.

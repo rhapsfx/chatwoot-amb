@@ -86,9 +86,11 @@ Sources: `docs/sync/phase-7-summary.md`, `docs/sync/v4.19.1/UPGRADE_PLAN.md`
    ConfigurationPage, Settings, Message).
 3. **The guard script is the regression net.** Run `script/check_amb_sync.sh`
    after every phase; it now also covers the v4.20.3 layout changes.
-4. **Route collision**: upstream owns `templates` (settings route); the fork's
-   page stays `apple-message-templates` (`apple_message_templates_list`). Keep
-   both in `settings.routes.js`.
+4. **Route collision**: upstream owns `templates` (settings route, name
+   `settings_templates`); the fork's page stays `apple-message-templates`
+   (`apple_message_templates_list`). Keep both imports in `settings.routes.js`.
+   The fork's `settings/templates/template.routes.js` has been dead since
+   `148d603281` and reuses upstream's path — never wire it.
 5. **pnpm overrides**: `package.json` `pnpm.overrides` are still ignored by
    pnpm v10; verify the resolved Vite version after `pnpm install` instead of
    trusting the manifest.
@@ -101,6 +103,10 @@ Sources: `docs/sync/phase-7-summary.md`, `docs/sync/v4.19.1/UPGRADE_PLAN.md`
    rich-link images. The `ruby-vips`/`VIPS_BLOCK_UNTRUSTED` additions affect
    ActiveStorage variants only, but re-test the 200 KB PNG ladder in the rebuilt
    Alpine 3.23 image (ImageMagick version changes).
+9. **Template wiring was the v4.12→v4.13 blind spot** (`phase-7-summary.md`):
+   the routes import, the sidebar entry and the store registration were each
+   missed once. The Phase 6g audit and the guard now cover the whole
+   unified-template stack.
 
 ## Pre-flight (before creating the sync branch)
 
@@ -180,19 +186,28 @@ Take upstream's manifests, then re-apply the fork delta
   `vue-virtual-scroller` entries (previous sync left them; neither is imported
   by any frontend file today).
 - `pnpm install`; check `pnpm why vite` / resolved version.
-- **docker/Dockerfile**: adopt upstream's `node-modules` stage and Alpine 3.23,
-  keep Node 24.22.3, and confirm the final image still installs `imagemagick`
-  (AMB PNG/rich-link encoding) — upstream keeps it, the fork's deploy overrides
-  (`Dockerfile.production*`) also list it.
+- **Dockerfiles**: adopt upstream's `node-modules` stage and Alpine 3.23 in
+  `docker/Dockerfile`. In the fork-owned `Dockerfile.production` and
+  `Dockerfile.production.lightweight`, bump `ruby:3.4.12-slim` → `3.4.13-slim`,
+  keep Node 24.22.3, and add `ENV VIPS_BLOCK_UNTRUSTED=1` (Rails 8.0.5.1+
+  requires the untrusted-loader block; upstream's Dockerfile already sets it).
+  Both production images must keep `imagemagick` (AMB PNG/rich-link encoding) and
+  `libvips42` (`ruby-vips`). Bundler `2.5.16` still matches `Gemfile.lock` after
+  the Rails 8 bump — keep that pin.
 - Boot gate #1: `bundle exec rails runner 'puts Rails.version'`,
   `bin/rails zeitwerk:check`, `pnpm exec vite build`. Fix load errors before
   continuing.
 
 ### Phase 3 — `db/schema.rb` + migrations
 
-24 new migrations. Merge `schema.rb` keeping fork-only tables/columns (AMB
-tables, attachments encryption columns, message templates, shared Apple images)
-and the fork's **pgvector-free schema** (no `enable_extension "vector"`).
+24 new migrations. Merge `schema.rb` keeping fork-only tables/columns: the AMB
+tables, the attachment encryption columns, and the whole unified-template stack
+(`message_templates`, `template_content_blocks`, `template_channel_mappings`,
+`template_usage_logs`) plus `apple_list_picker_images` and `shared_apple_images`,
+including their indexes and foreign keys. Keep the fork's **pgvector-free
+schema** (no `enable_extension "vector"`). The fork's template migrations
+(`20251010…`, `20251107…`, `20260314…`) are older than the 4.20.3 set and
+already applied; there is no timestamp collision with the 24 new files.
 Upstream's `schema.rb` still starts with `ActiveRecord::Schema[7.1]` because the
 release branch was not re-dumped after the Rails 8 upgrade; our local
 `db:migrate` will rewrite it to `ActiveRecord::Schema[8.0]`. Keep that — it is
@@ -233,8 +248,14 @@ Other notes:
   belong to locales that are no longer enabled (`hi`, `ka`, `ms`, `ne`, `ur`,
   `zh`, …), so their JSON is not loaded either.
 - Merge `config/locales/en.yml` key-level (upstream +136/−11 lines, 25 hunks):
-  keep `SIDEBAR.APPLE_TEMPLATES`, `TEMPLATES.BUILDER.PARAMETERS`, AMB inbox
-  strings, and the error keys used by `Api::V1::InboxesHelper`.
+  keep `SIDEBAR.APPLE_TEMPLATES`, AMB inbox strings, and the `errors.inboxes.*`
+  keys used by `Api::V1::InboxesHelper`. (Apple-template builder strings are
+  not in `en.yml`.)
+- Template UI strings live in two fork-owned files that upstream did **not**
+  change in 4.20.3: `en/templates.json` (`TEMPLATES.BUILDER.*`,
+  `TEMPLATES.SELECTOR.*`) and `en/appleMessages.json`
+  (`APPLE_MESSAGES.TEMPLATES.*`). They are not in the merge list and must not be
+  overwritten by a bulk checkout.
 - Merge the en JSON files key-level, in upstream key order: `contact.json`,
   `conversation.json`, `inboxMgmt.json`, `settings.json`, `integrations.json`.
   Other languages stay Crowdin-owned.
@@ -251,7 +272,7 @@ Other notes:
 | `app/controllers/api/v1/accounts/conversations/messages_controller.rb` | translation error handling | Keep the AMB `create_params` allowlist applied only on the Apple branch, and the retry semantics that must not clear `source_id` for AMB. |
 | `app/controllers/api/v1/accounts/inboxes_controller.rb` + `app/helpers/api/v1/inboxes_helper.rb` | Bandwidth include/`before_action`, update order, CSAT window params, SMTP/IMAP hardening | Keep AMB channel params/attrs and `_inbox` fields. `update_channel` now runs before `update_inbox_working_hours`; confirm AMB channel save still validates. |
 | `app/views/api/v1/models/_inbox.json.jbuilder` | Bandwidth provider config, voice/call routing partials | Keep the fork's Apple attributes block. |
-| `config/routes.rb` | data exports, MCP, Instagram, Shopify, call announcements/routing, `devise_for` skips, `app` scope | Keep AMB webhook/attachments/landing/payment routes, `apple-message-templates`, and shared Apple images. Do not let upstream's `templates` replace the Apple route. |
+| `config/routes.rb` | data exports, MCP, Instagram, Shopify, call announcements/routing, `devise_for` skips, `app` scope | Keep the AMB webhook/attachments/landing/payment routes, the account-level `resources :templates` block (`render_template`, `attach_files`, `remove_attachment`, `reorder_attachments`, `validate_images`, `from_apple_message`), `bot_templates` (search/render/send), `shared_apple_images`, `apple_amb_images` (copy_from/bulk_upload), `apple_construct_payload`, `apple-message-templates`, and shared Apple images. Upstream's routes are additive; do not let upstream's frontend `templates` page replace the Apple one. |
 | `db/schema.rb`, `config/locales/en.yml`, `Gemfile`, `Gemfile.lock`, `package.json`, `pnpm-lock.yaml`, `.env.example` | see Phases 2–4 | keep fork keys/envs |
 | `config/initializers/rack_attack.rb`, `filter_parameter_logging.rb`, `config/environments/development.rb` | new throttles, params filter, removed dev settings | take upstream, re-apply the fork delta; `ruby -c` each file |
 | `enterprise/app/models/enterprise/concerns/attachment.rb` | audio-transcription double-enqueue guard | no AMB surface, take upstream |
@@ -316,12 +337,126 @@ reason). `Message.vue` is **not** changed upstream; the 11 Apple bubbles and the
 routing stay as-is. Upstream-only bubble changes (`Image.vue`, `Video.vue`,
 `VoiceCall.vue`) arrive via Phase 0+1.
 
-**6e — Routes/store.** `settings.routes.js` (+2: copilot route) — keep both
-`appleMessageTemplates` and upstream's `templates`. `store/mutation-types.js`
-(+1). `ContactNotes.vue`, `InboxItemHeader.vue` are trivial.
+**6e — Routes/store.** `settings.routes.js` (+2: copilot route) — keep the
+upstream `templates/templates.routes` import (route `settings_templates`) and the
+fork's `appleMessageTemplates` import (routes `apple_message_templates_*`). The
+fork also carries `settings/templates/template.routes.js` (route
+`templates_list`, same URL path as upstream); it has been dead since
+`148d603281` — delete it or leave it unwired, never add it to
+`settings.routes.js`. `store/mutation-types.js` (+1). `ContactNotes.vue`,
+`InboxItemHeader.vue` are trivial.
 
 **6f — i18n JSON.** See Phase 4. The `en` JSON key-level merge is where AMB UI
 strings live (`appleMessages.json` is separate and untouched).
+
+### Phase 6g — Template subsystem audit (views, modals, template messages)
+
+**Verdict:** no fork template file is in `conflict_files.txt`. Upstream 4.20.3
+does not rewrite the template system; the only template-adjacent upstream
+**backend** changes are `MessageTemplates::HookExecutionService` (+2 conditions
+that exclude missed-call messages) and `hr`/`zh_CN` translation files. The shared
+UI changes (`Dialog.vue`, `useFileUpload.js`) are covered below. The risk is
+preservation and integration, not conflict resolution.
+
+The fork's stack (all fork-only or upstream-untouched, so Phase 0+1 leaves it
+alone):
+
+| Layer | Files |
+|---|---|
+| Data | `message_templates`, `template_content_blocks`, `template_channel_mappings`, `template_usage_logs`, `apple_list_picker_images`, `shared_apple_images`; migrations `20251010065533_create_unified_template_system`, `20251010215900_add_metadata_to_message_templates`, `20251107141219_add_attachment_metadata_to_message_templates`, `20260314000001_add_index_message_templates_account_created_at` |
+| Models | `app/models/message_template.rb`, `template_content_block.rb`, `template_channel_mapping.rb`, `template_usage_log.rb`, `apple_list_picker_image.rb`, `shared_apple_image.rb`, `app/policies/message_template_policy.rb` |
+| API | `templates_controller` (CRUD, `render_template`, `attach_files`, `remove_attachment`, `reorder_attachments`, `validate_images`, `from_apple_message`), `bot_templates_controller` (search/render/send), `shared_apple_images_controller`, `inboxes/apple_amb_images_controller` (copy_from/bulk_upload), `inboxes/apple_construct_payload_controller` |
+| Services | `app/services/templates/**` (adapters, bot renderer/messaging, migration services), `apple_messages_for_business/template_facade.rb`, `template_migrator.rb`, the `send_*` services, `png_encoder_service.rb`, `image_fetch_service.rb`, `lib/tasks/templates_migration.rake` |
+| Settings views | `routes/dashboard/settings/apple-message-templates/` — `Index.vue`, `TemplateBuilder.vue`, `ParameterEditor`, `ContentBlockList`/`ContentBlockEditor`, `TemplatePreview`, `AttachmentManager`, `ImageValidationModal`, `SharedImageSelector`, and the 8 block editors (text, media, button_group, list_picker, time_picker, quick_reply, payment, form) |
+| Composer / modals | `AppleMessagesComposer.vue`, `TemplateSelector.vue`, `AppleMessagesButton.vue`, `components-next/message/modals/` (`AppleAuthModal`, `AppleFormBuilder`, `ApplePayloadModal`, `ApplePaymentModal`, `EnhancedTimePickerModal`, `SaveAsTemplateModal`), `components-next/message/components/SharedImageSelector*` |
+| Campaigns | `AppleMessagesCampaignDialog/Form`, `InvitationTemplatePicker`, `AppleMessagesCampaignEmptyState`, `AppleMessagesCampaignsPage` |
+| Store / API | `store/modules/messageTemplates.js` (registered in `store/index.js`), `api/templates.js`, the `apple*Images`/`sharedAppleImages` API clients, `useSharedAppleImages` |
+| i18n | `en/templates.json` (`TEMPLATES.BUILDER.*`, `TEMPLATES.SELECTOR.*`), `en/appleMessages.json` (`APPLE_MESSAGES.TEMPLATES.*`) |
+
+Merge actions:
+
+1. **Schema (Phase 3):** keep the six tables and their indexes/FKs exactly as in
+   the fork's schema; the 24 upstream migrations never reference them.
+2. **Routes (Phase 5):** keep the account-level template block verbatim (see the
+   Phase 5 table). Upstream's `templates` settings page is frontend-only and does
+   not add an account-level `TemplatesController`.
+3. **Settings wiring (Phase 6e):** upstream `templates/templates.routes`
+   (`settings_templates`) and fork `apple-message-templates` routes
+   (`apple_message_templates_list/new/edit`) must both be imported; the old
+   singular `settings/templates/template.routes.js` stays dead.
+4. **Sidebar (Phase 6a):** keep both `Settings Templates` and
+   `Settings Apple Message Templates` entries.
+5. **i18n (Phase 4):** do not overwrite `templates.json`/`appleMessages.json`;
+   the new loader globs the latter automatically.
+6. **Attachments:** builder uploads go through `TemplatesAPI.uploadAttachment`
+   (not `useFileUpload`), so upstream's direct-upload change does not affect
+   them. Template attachments are copied into messages with `io:` and are
+   unaffected by `Attachment#file_blob_within_account`; the wallet-pass path
+   attaches an **unattached** signed-ID blob, which `AccountBlobFinder` allows.
+   Keep the USDZ types in `Attachment::ACCEPTABLE_FILE_TYPES`.
+7. **Dialogs:** upstream's `Dialog.vue` change is additive (`disableClose`,
+   cancel handling); the Apple modals either use the legacy
+   `dashboard/components/Modal.vue` or define their own markup. Re-test modal
+   close/backdrop behavior only.
+8. **Rails 8:** the template models use no `enum`/serializer APIs removed by
+   Rails 8; only the shared `Message`/`Attachment` changes apply.
+
+Template verification matrix (add to the gate below):
+
+- Settings → Apple Templates: list, filter by category/status/channel, search,
+  pagination; create/edit/delete; `validate_images` reports missing identifiers
+  per AMB inbox and copies from another inbox.
+- Builder: all 8 UI block types, parameter editor, preview render; attachments
+  (upload/delete/reorder, max 5/100 MB, USDZ accepted and delivered).
+- Shared images: system/branding/template lists, upload/delete, shared override.
+- Composer `/`: selector opens; search filters; Enter does not send and `/` does
+  not leak into ProseMirror while it is open; send one message of each type
+  (list picker, time picker, quick reply, form, form response, custom payload,
+  rich link, authentication, Apple Pay/payment, custom app, invitation).
+- Save-as-template: round-trip from a sent message (`from_apple_message`) and
+  resend the saved template.
+- Campaign: create an Apple invitation campaign with `InvitationTemplatePicker`
+  and send it.
+- Bot API: `GET /bot_templates/search`, `POST /bot_templates/render`,
+  `POST /bot_templates/send_message` with both `X-Api-Access-Token` and
+  `?api_access_token=`; usage is logged in `template_usage_logs`.
+- Data: `bundle exec rake templates:validate` and a dry-run migration
+  (`templates:migrate:all` on a dev clone) keep the template tables consistent.
+
+Documentation review (`docs/apple-messages/`, `docs/templates/`,
+`docs/reference/api/`):
+
+- Use as the functional reference: `docs/templates/MESSAGETEMPLATE_ARCHITECTURE.md`,
+  `MESSAGETEMPLATE_API_REFERENCE.md`, `docs/reference/api/template-schema-reference.md`,
+  `bot-templates-api.md`, `docs/apple-messages/guides/APPLE_MESSAGES_TEMPLATE_CREATION.md`,
+  `TEMPLATE_IMAGE_VALIDATION_IMPLEMENTATION.md`,
+  `SHARED_IMAGE_SELECTOR_COMPONENT.md`, `AMB_BOT_SMOKE_TEST.md`,
+  `ACOUSTIC_HOUSE_BOT_TEMPLATE_SYNC.md`.
+- Known drift to account for (treat routes/code as source of truth, fix after the
+  merge): five AMB docs still point at `settings/templates/…` although the page
+  moved to `settings/apple-message-templates/` in `148d603281`;
+  `TEMPLATE_IMAGE_VALIDATION_IMPLEMENTATION.md` documents
+  `apple_list_picker_images/copy_from|bulk_upload` while the live route is
+  `apple_amb_images`; `docs/templates/unified-template-system-architecture.md`
+  lists `/messages/from_template`, which has no route (the send path is
+  `bot_templates#send_message`); implementation headers still say Ruby 3.3 /
+  Rails 7.1.
+- Earlier sync inventories (`docs/sync/v4.17.0/amb_only_files.txt`) also list
+  the pre-rename `settings/templates/…` paths; map them to
+  `settings/apple-message-templates/…` when diffing against the fork.
+- Pre-existing dead code, not upgrade blockers: `TemplatesAPI.sendMessage` and
+  `TemplatesAPI.testTemplate` have no route/controller; the composer path passes
+  `search` while `TemplatesAPI.get` reads `searchKey` (the selector filters
+  client-side, so it is invisible today); `api/appleListPickerImages.js` and
+  `api/appleMessagesImages.js` are superseded by the `appleAmb*` clients.
+- Pre-existing template-builder gap: the UI's `payment` block (`ContentBlockList`
+  creates `blockType: 'payment'`, `ContentBlockEditor` maps `payment`) does not
+  match the model (`TemplateContentBlock::BLOCK_TYPES` has `payment_request`,
+  and `ContentBlockEditor` has no `payment_request` mapping). A payment block
+  saved from the builder fails validation, and one loaded from a bot-created
+  template falls back to the text editor. Composer payments use
+  `ApplePaymentModal`/`payment_request` and are unaffected. Do not treat a
+  payment-block failure as a 4.20.3 regression; decide on a separate fix.
 
 ### Phase 7 — leftovers, Rails 8 cleanup, dangling imports
 
@@ -349,6 +484,8 @@ bundle exec rspec spec/services/apple_messages_for_business \
   spec/jobs/apple_messages_for_business \
   spec/models/channel spec/controllers/api/v1/accounts/conversations
 bundle exec rails runner script/test_amb_bot.rb -- INBOX_ID CONVERSATION_ID --dry-run   # all bot payloads
+bundle exec rails runner 'puts [MessageTemplate, TemplateContentBlock, TemplateChannelMapping, TemplateUsageLog, SharedAppleImage, AppleListPickerImage].map(&:name).join(", ")'   # Zeitwerk + template models
+bundle exec rake templates:validate            # template data integrity
 ```
 
 Manual (dev server `./script/dev-server.sh start`):
@@ -368,14 +505,82 @@ Manual (dev server `./script/dev-server.sh start`):
 - i18n: dashboard loads in a non-English locale; Apple Templates page strings
   still resolve.
 
-## Rollback / deploy
+## Deploy and dev-tooling review
 
 Production is the Synology NAS (`docker-compose.nas.yml`, see
-`docs/sync/prod-sync-guide.md`). Take a DB dump before running the 24
-migrations; several are not reversible (feature-flag bulk update, company domain
-normalisation, removed copilot settings). Keep the `sync/v4.19.1` image tag for
-rollback. Rails 8 needs a **new base image** (Ruby 3.4.13, Alpine 3.23), so the
-rollback path is "redeploy the previous image tag", not "flip a gem version".
+`docs/sync/prod-sync-guide.md`).
+
+### `script/deploy-nas.sh` + `Dockerfile.production`
+
+- The script builds **`Dockerfile.production`** (not `docker/Dockerfile`), so the
+  Rails 8 runtime changes must be applied there too: bump `ruby:3.4.12-slim` →
+  `3.4.13-slim` in `Dockerfile.production` and
+  `Dockerfile.production.lightweight`, add `ENV VIPS_BLOCK_UNTRUSTED=1`, and
+  keep `imagemagick` + `libvips42`. Bundler `2.5.16` still matches the lockfile.
+- `rails assets:precompile || true` silently swallows Sprockets failures. With
+  `sprockets-rails` and administrate 1.0 newly in the bundle, run the build once
+  without `|| true` (or inspect that layer's log) before trusting the image. The
+  Vite asset stage already fails loudly.
+- The build fingerprint covers HEAD plus the dirty tree; after the merge commit
+  the cached image is correctly invalidated.
+- Cert sync already handles `certs/apple_pay`, so the committed Apple Pay domain
+  association rotation ships with this deploy.
+
+### NAS migration sequencing
+
+- `docker-compose.nas.yml` starts web with `bundle exec rails db:prepare` and
+  starts the worker on `web: service_started` (not healthy). With 24 new
+  migrations — including inline data jobs, `SET STORAGE` and concurrent index
+  builds — the worker can boot against a half-migrated schema.
+- Recommended deploy order: take a DB dump, then run a one-off migration while
+  the old containers are still up:
+
+  ```bash
+  ssh -p 24 mdu@taborator.rhaps.net \
+    'cd /volume1/docker/chatwoot && docker compose -f docker-compose.nas.yml --env-file .env.production run --rm \
+       -e POSTGRES_STATEMENT_TIMEOUT=600s web bundle exec rails db:migrate'
+  ```
+
+  then run `./script/deploy-nas.sh`. Alternatively change the worker dependency
+  to `web: {condition: service_healthy}`. The `Procfile` release phase already
+  uses `POSTGRES_STATEMENT_TIMEOUT=600s`; the NAS web command does not.
+- After deploy, run `Migration::BackfillConversationLastMessageAtJob` per account
+  (nothing enqueues it automatically).
+
+### Rollback
+
+Take a DB dump before running the 24 migrations; several are not reversible
+(feature-flag bulk update, company domain normalisation, removed copilot
+settings).
+
+`deploy-nas.sh` retags `chatwoot:nas-web` / `chatwoot:nas-worker` in place;
+`docker load` replaces the same tags, so there is no previous-version tag by
+default. Before the transfer, snapshot the running images on the NAS:
+
+```bash
+ssh -p 24 mdu@taborator.rhaps.net \
+  'docker tag chatwoot:nas-web chatwoot:nas-web-pre-4.20.3 && docker tag chatwoot:nas-worker chatwoot:nas-worker-pre-4.20.3'
+```
+
+On the NAS, `docker` may not be on the non-interactive SSH `PATH`; `deploy-nas.sh`
+prints the detected binary (`=== NAS docker: …`), substitute it if the tag
+command fails.
+
+Rollback is then retag + `compose up -d` with the `*-pre-4.20.3` images. Because
+the Rails 8 bump changes the base image, this is the only rollback path — a gem
+downgrade without the old image will not boot.
+
+### `script/dev-server.sh`
+
+- It reads the required Ruby from `.ruby-version` at runtime, so bumping the file
+  to `3.4.13` is enough; install it first (`rbenv install 3.4.13`) or the script
+  aborts with the expected-version message.
+- It starts Rails (`:10750`), Sidekiq, Vite via `bin/vite dev` (`:3036`) and the
+  fork's Playwright scraper. `vite_ruby` and the Node pin are unchanged in
+  4.20.3, so no script change is needed.
+- Run `bin/rails db:migrate` before `./script/dev-server.sh start`; a Rails 8
+  boot failure (for example a leftover keyword `enum`) shows up as "Rails
+  process terminated unexpectedly" followed by the `log/rails.log` tail.
 
 ## Open questions
 
