@@ -60,7 +60,7 @@ gem 'aws-sdk-s3', require: false
 gem 'aws-sdk-sesv2', require: false
 gem 'azure-blob', require: false
 gem 'google-cloud-storage', '>= 1.48.0', require: false
-gem 'image_processing', '~> 1.14'
+gem 'image_processing', '~> 2.0', '>= 2.0.3'
 # Rails 8 ActiveStorage requires mini_magick >= 5.1 for the ImageMagick security policy
 gem 'mini_magick', '~> 5.1'
 # Rails 8.0.5.1+ requires the API that blocks untrusted libvips operations.
