@@ -2,13 +2,26 @@ class V2::Reports::OutgoingMessagesCountBuilder
   include DateRangeHelper
   attr_reader :account, :params
 
+  GROUP_BYS = %w[agent team inbox label].freeze
+
+  def self.supported_group_by?(group_by)
+    GROUP_BYS.include?(group_by)
+  end
+
   def initialize(account, params)
     @account = account
     @params = params
   end
 
   def build
-    send("build_by_#{params[:group_by]}")
+    case params[:group_by]
+    when 'agent' then build_by_agent
+    when 'team' then build_by_team
+    when 'inbox' then build_by_inbox
+    when 'label' then build_by_label
+    else
+      raise ArgumentError, "Unsupported group_by: #{params[:group_by].inspect}"
+    end
   end
 
   private
