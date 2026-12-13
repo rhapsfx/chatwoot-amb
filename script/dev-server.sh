@@ -666,6 +666,11 @@ start_tailscale_funnel() {
         return 1
     fi
 
+    if echo "$tailscale_status_output" | grep -qi "Tailscale is stopped"; then
+        print_error "Tailscale is stopped. Run 'tailscale up' or open the Tailscale app"
+        return 1
+    fi
+
     if echo "$tailscale_status_output" | grep -q "Logged out"; then
         print_error "Tailscale is logged out. Run 'tailscale up' to log in"
         return 1
@@ -916,6 +921,12 @@ show_tailscale_status() {
         return 1
     fi
 
+    if echo "$tailscale_status_output" | grep -qi "Tailscale is stopped"; then
+        echo -e "${RED}✗ Tailscale is stopped${NC}"
+        echo -e "Run: ${YELLOW}tailscale up${NC} (or open the Tailscale app)"
+        return 1
+    fi
+
     if echo "$tailscale_status_output" | grep -q "Logged out"; then
         echo -e "${RED}✗ Tailscale logged out${NC}"
         echo -e "Run: ${YELLOW}tailscale up${NC}"
@@ -1089,7 +1100,12 @@ test_external_connectivity() {
         if command -v tailscale >/dev/null 2>&1; then
             # Quick Tailscale status check with timeout
             local tailscale_status_output=$(perl -e 'alarm 3; exec @ARGV' tailscale status 2>/dev/null || echo "")
-            if [ -n "$tailscale_status_output" ] && ! echo "$tailscale_status_output" | grep -q "Logged out"; then
+            if echo "$tailscale_status_output" | grep -qi "Tailscale is stopped"; then
+                tailscale_check="STOPPED"
+                if [ "$quiet_mode" != "true" ]; then
+                    print_warning "Tailscale is stopped - start it with 'tailscale up' or open the Tailscale app"
+                fi
+            elif [ -n "$tailscale_status_output" ] && ! echo "$tailscale_status_output" | grep -q "Logged out"; then
                 tailscale_check="AUTHENTICATED"
                 if [ "$quiet_mode" != "true" ]; then
                     print_success "Tailscale is authenticated"
@@ -1132,7 +1148,9 @@ test_external_connectivity() {
             
             # Provide troubleshooting suggestions
             echo -e "\n${YELLOW}Troubleshooting suggestions:${NC}"
-            if [ "$dns_result" = "FAILED" ]; then
+            if [ "$tailscale_check" = "STOPPED" ]; then
+                echo -e "  • Tailscale is stopped - run 'tailscale up' or open the Tailscale app"
+            elif [ "$dns_result" = "FAILED" ]; then
                 echo -e "  • DNS resolution failed - check if domain is correctly configured"
             fi
             if [[ "$domain" == *.ts.net ]] && [ "$tailscale_check" != "AUTHENTICATED" ]; then
